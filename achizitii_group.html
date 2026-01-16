@@ -1,0 +1,187 @@
+<!DOCTYPE html>
+<html>
+    <head>
+        <title>Achizitii</title>
+        <meta http-equiv="content-type" content="text/html; charset=UTF-8">
+        <script type="text/javascript" src="https://code.jquery.com/jquery-3.3.1.js"></script>
+        <script type="text/javascript" src="https://cdn.datatables.net/1.10.19/js/jquery.dataTables.min.js"></script>
+        <link rel="stylesheet" type="text/css" href="https://cdn.datatables.net/1.10.19/css/jquery.dataTables.min.css"/>
+        <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.2/dist/css/bootstrap.min.css" rel="stylesheet"/>
+        <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.2/dist/js/bootstrap.bundle.min.js"></script>
+<style>
+#tableAchizitii th:nth-child(1),
+#tableAchizitii td:nth-child(1) {
+    white-space: nowrap; /* prevent text wrapping */
+    overflow: hidden;
+    text-overflow: ellipsis; /* optional: show ... for long text */
+}
+</style>
+</head>
+
+<script src="data/achizitii.json"></script>
+
+<script>
+function formatRON(val)
+{
+    if (val == 0)
+        return "";
+    return new Intl.NumberFormat('ro-RO', { minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(val);
+}
+
+function computeTotal(getGroupId, groupById)
+{
+    total = achizitii.reduce((acc, row) => {
+        groupId = getGroupId(row);
+        an = "total" + row.data_finalizare.substring(0, 4);
+        crt = acc[groupId];
+        if (crt === undefined)
+        {
+            crt = {};
+            ani.forEach(row => crt["total" + row["an"]] = 0);
+        }
+        if (row.stare == 1)
+            crt[an] += row.valoare_achizitie;
+        acc[groupId] = crt;
+        return acc;
+    }, {});
+    return Object.entries(total)
+        .map(([group_id, sum]) =>
+        {
+            val = {};
+            val["id"] = group_id;
+            val["cod"] = groupById[group_id].cod;
+            val["nume"] = groupById[group_id].nume;
+            ani.forEach(row => val["total" + row["an"]] = sum["total" + row["an"]]);
+            return val;
+        });
+}
+
+function computeTotalByOfertant()
+{
+    const ofertantById = Object.fromEntries(
+        clienti.map(c => [c.id, { cod: c.cod_fiscal, nume: c.nume }])
+    );
+    return computeTotal(row => row.ofertant, ofertantById);
+}
+
+function computeTotalByCPV()
+{
+    const cpvById = Object.fromEntries(
+        cpv.map(c => [c.id, { cod: c.cod, nume: c.nume }])
+    );
+    return computeTotal(row => row.cpv, cpvById);
+}
+
+group_by = "ofertant";
+function navigateToClient(an, id, event) {
+    const url = `achizitii.html?an=${an}&${group_by}=${encodeURIComponent(id)}`;
+
+    // Check if user wants a new tab
+    if (event.ctrlKey || event.metaKey || event.button === 1) {
+        // Ctrl (Windows/Linux) or Cmd (Mac) or middle-click
+        window.open(url, '_blank', 'noopener,noreferrer');
+    } else {
+        // normal click → same tab
+        window.location.href = url;
+    }
+}
+
+function loadDataTable(total)
+{
+    $('#footer').append("<th colspan='2' class='text-end'>Total</th>");
+    ani.forEach(() => $('#footer').append('<th></th>'));
+
+    columns =
+    [
+        { data: 'cod', title: group_by == "ofertant" ? "Cod fiscal" : "CPV" },
+        { data: 'nume', title: "Denumire" }
+    ];
+    ani.sort((a, b) => (b.an - a.an));
+    ani.forEach(row => {
+        columns.push({
+            title: row.an,
+            name: "total" + row.an,
+            data: "total" + row.an,
+            className: "text-end",
+            render: { display: formatRON }
+        })
+    });
+    $('#tableAchizitii').DataTable({
+        data: total,
+        paging: false,
+        responsive: true,
+        autoWidth: false,
+        order: [[ 1, "asc" ]],
+        columns: columns,
+        footerCallback: function(row, data, start, end, display)
+        {
+            const api = this.api();
+
+            const total = api
+                .rows({ search: 'applied' })
+                .data()
+                .toArray();
+            ani.forEach((an) =>
+            {
+                sum = total.reduce((sum, row) => ( sum + row["total" + an.an] ), 0);
+                $(api.column("total" + an.an + ":name").footer()).html(formatRON(sum));
+            });
+        }
+    });
+
+    const table = $('#tableAchizitii').DataTable();
+    $('#tableAchizitii tbody').on('click', 'td', function (e) {
+        const table = $('#tableAchizitii').DataTable();
+        const cell = table.cell(this);
+        const colIdx = cell.index().column;
+        headers = table.settings()[0].aoColumns;
+        // const lastColIdx = table.columns(':visible').indexes().last();
+        colName = headers[2].title;
+        if (colIdx >= 2)
+            colName = table.settings()[0].aoColumns[colIdx].title;
+        const rowIdx = cell.index().row;
+        id = table.row(rowIdx).data()["id"];
+        navigateToClient(colName, id, e);
+    });
+}
+
+$(document).ready(function () {
+    if (new URL(window.location.href).searchParams.get("group_by") == "cpv")
+    {
+        group_by = "cpv";
+        $('#tabCSV').tab("show");
+        loadDataTable(computeTotalByCPV());
+    }
+    else
+    {
+        $('#tabOfertanti').tab("show");
+        loadDataTable(computeTotalByOfertant());
+    }
+})
+</script>
+
+<body>
+    <ul class="nav nav-tabs">
+    <li class="nav-item">
+    <a id="tabOfertanti" class="nav-link" href="achizitii_group.html?group_by=ofertant">Ofertanti</a>
+    </li>
+    <li class="nav-item">
+    <a id="tabCSV" class="nav-link" href="achizitii_group.html?group_by=cpv">CPV</a>
+    </li>
+    <li class="nav-item">
+    <a id="tabAchizitii" class="nav-link" href="achizitii.html">Achizitii</a>
+    </li>
+    </ul>
+    <table border="1" class="display" id="tableAchizitii">
+        <thead>
+            <tr id="header">
+            </tr>
+        </thead>
+        <tbody id="tbody"></tbody>
+        <tfoot>
+            <tr id="footer">
+            </tr>
+        </tfoot>
+    </table>
+</body>
+</html>
